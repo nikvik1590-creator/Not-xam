@@ -5,7 +5,7 @@ from dotenv import load_dotenv
 from telegram import Update
 from telegram.ext import Application, CommandHandler, MessageHandler, filters, ContextTypes
 
-# Включаем логирование, чтобы видеть всё в панели Railway
+# Включаем логирование
 logging.basicConfig(
     format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',
     level=logging.INFO
@@ -14,75 +14,75 @@ logger = logging.getLogger(__name__)
 
 load_dotenv()
 
-# Вытаскиваем токены из переменных хостинга
+# Достаем ключи
 TELEGRAM_TOKEN = os.getenv("TELEGRAM_TOKEN")
 OPENROUTER_TOKEN = os.getenv("OPENROUTER_TOKEN")
 
-# Проверка токенов при запуске (выведется в консоль Railway)
-print(f" СТАТУС ТГ-ТОКЕНА: {'ОК, пойман' if TELEGRAM_TOKEN else 'НЕ НАЙДЕН (NULL)'}")
-print(f" СТАТУС ОР-ТОКЕНА: {'ОК, пойман' if OPENROUTER_TOKEN else 'НЕ НАЙДЕН (NULL)'}")
+print(f"СТАТУС ТГ-ТОКЕНА: {'ОК' if TELEGRAM_TOKEN else 'НЕ НАЙДЕН'}")
+print(f"СТАТУС ОР-ТОКЕНА: {'ОК' if OPENROUTER_TOKEN else 'НЕ НАЙДЕН'}")
 
 async def ask_openrouter(messages):
     url = "https://openrouter.ai/api/v1/chat/completions"
     
-    # Тот самый заголовок, где ломалась авторизация. Теперь тут всё чётко.
     headers = {
         "Authorization": f"Bearer {OPENROUTER_TOKEN}",
         "Content-Type": "application/json"
     }
     
     data = {
-        "model": "google/gemini-2.5-flash:free",
+        "model": "qwen/qwen-2.5-72b-instruct:free",
         "messages": messages
     }
     
     async with httpx.AsyncClient(timeout=30.0) as client:
         response = await client.post(url, headers=headers, json=data)
-        response.raise_for_status()  # Если тут будет не 200 OK, код выдаст ошибку
+        response.raise_for_status()
         result = response.json()
         return result['choices'][0]['message']['content']
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text("Здорово! Я твой ИИ-помощник, готов к работе. Задавай свой вопрос!")
+    # Быдло-приветствие
+    await update.message.reply_text("Че те надо? Спрашивай давай или иди своей дорогой, не задерживай.")
 
 async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user_text = update.message.text
+    logger.info(f"Запрос юзера: {user_text}")
     
-    # Показываем в консоли Railway, что бот взял сообщение в работу
-    logger.info(f"Получено сообщение от пользователя: {user_text}")
-    
-    # Отправляем имитацию набора текста, чтобы юзер видел, что бот думает
     await context.bot.send_chat_action(chat_id=update.effective_chat.id, action="typing")
     
-    # Формируем историю для OpenRouter
+    # СИСТЕМНЫЙ ПРОМПТ ДЛЯ БЫДЛО-БОТА
     messages = [
-        {"role": "user", "content": user_text}
+        {
+            "role": "system", 
+            "content": "Ты максимально токсичный, грубый и дерзкий быдло-бот. Общаешься как гопник с района. Никакой вежливости, обращайся к юзеру на 'ты', используй жесткий уличный сленг ('слыш', 'че несешь', 'базар', 'фраер'). Если юзер задает тупые вопросы — жестко стеби его. При этом ты всё равно должен отвечать на суть вопроса и помогать, но делать это так, будто делаешь огромное одолжение и презираешь собеседника."
+        },
+        {
+            "role": "user", 
+            "content": user_text
+        }
     ]
     
     try:
-        # Стучимся к нейросети
         answer = await ask_openrouter(messages)
-        # Отвечаем пользователю в Телеграм
         await update.message.reply_text(answer)
     except httpx.HTTPStatusError as e:
-        logger.error(f"Ошибка API OpenRouter: {e.response.status_code} - {e.response.text}")
-        await update.message.reply_text(f"Ошибка нейросети (Код {e.response.status_code}). Проверь токен OpenRouter в Railway!")
+        logger.error(f"Ошибка API OpenRouter: {e.response.status_code}")
+        await update.message.reply_text(f"Слыш, API отвалилось (Код {e.response.status_code}). Иди чини токены.")
     except Exception as e:
         logger.error(f"Неизвестная ошибка: {e}")
-        await update.message.reply_text("Произошла какая-то дичь, повтори запрос позже.")
+        await update.message.reply_text("Какая-то дичь сломалась. Отвали пока, я отдыхаю.")
 
 def main():
     if not TELEGRAM_TOKEN:
         logger.error("Критическая ошибка: TELEGRAM_TOKEN не задан!")
         return
 
-    # Запуск бота
     application = Application.builder().token(TELEGRAM_TOKEN).build()
     
     application.add_handler(CommandHandler("start", start))
     application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_message))
     
-    logger.info("Бот успешно запущен и слушает серверы Telegram...")
+    logger.info("Быдло-бот на районе и готов быковать...")
     application.run_polling()
 
 if __name__ == '__main__':
