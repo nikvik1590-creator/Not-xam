@@ -1,158 +1,90 @@
+import os
 import logging
-import sys
 import httpx
-import base64
-import re
+from dotenv import load_dotenv
 from telegram import Update
-from telegram.ext import (
-    Application,
-    CommandHandler,
-    MessageHandler,
-    ContextTypes,
-    filters,
-)
+from telegram.ext import Application, CommandHandler, MessageHandler, filters, ContextTypes
 
-# ⚠️ ВСТАВЬ СЮДА СВОИ ТОКЕНЫ!
-TELEGRAM_TOKEN = "8786698187:AAG_d5S49kEXkGNviJQj-lePCEdbRZDqxzs"
-OPENROUTER_TOKEN = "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"
-
-# База мемов (прямые ссылки на картинки)
-MEMES_DB = {
-    "gigachad": "https://i.imgflip.com/51v4v7.jpg",
-    "stonks": "https://i.kym-cdn.com/photos/images/newsfeed/001/497/018/397.jpg",
-    "facepalm": "https://i.kym-cdn.com/photos/images/newsfeed/000/055/444/facepalm.jpg",
-    "clown": "https://i.kym-cdn.com/photos/images/newsfeed/001/595/030/3c4.jpg",
-    "skull": "https://i.kym-cdn.com/photos/images/newsfeed/002/469/075/9f5.jpg"
-}
-
+# Включаем логирование, чтобы видеть всё в панели Railway
 logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s - %(levelname)s - %(message)s",
-    stream=sys.stdout,
+    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',
+    level=logging.INFO
 )
 logger = logging.getLogger(__name__)
 
-# Сделали промпт злее, чтобы она не забывала теги
-PERSONALITY = """
-Ты - дерзкий, рофляный бот. Общаешься со сленгом. Отвечай ультра-коротко (1-2 предложения).
-СТРОГОЕ ПРАВИЛО: Ты отвечаешь ТОЛЬКО на русском языке. Никаких рассуждений на английском!
-В конце своего ответа ты ДОЛЖЕН написать тег мема.
+load_dotenv()
 
-Список доступных мемов (выбирай строго одно слово из списка):
-- gigachad (база, сильный поступок)
-- stonks (выгода, бабки)
-- facepalm (кринж, фейл)
-- clown (тупость, клоунада)
-- skull (жесткая ситуация, умер от кринжа)
+# Вытаскиваем токены из переменных хостинга
+TELEGRAM_TOKEN = os.getenv("TELEGRAM_TOKEN")
+OPENROUTER_TOKEN = os.getenv("OPENROUTER_TOKEN")
 
-Пример правильного ответа:
-Чё за суета, мы тут вообще-то чилим. [MEME:skull]
-"""
+# Проверка токенов при запуске (выведется в консоль Railway)
+print(f" СТАТУС ТГ-ТОКЕНА: {'ОК, пойман' if TELEGRAM_TOKEN else 'НЕ НАЙДЕН (NULL)'}")
+print(f" СТАТУС ОР-ТОКЕНА: {'ОК, пойман' if OPENROUTER_TOKEN else 'НЕ НАЙДЕН (NULL)'}")
+
+async def ask_openrouter(messages):
+    url = "https://openrouter.ai/api/v1/chat/completions"
+    
+    # Тот самый заголовок, где ломалась авторизация. Теперь тут всё чётко.
+    headers = {
+        "Authorization": f"Bearer {OPENROUTER_TOKEN}",
+        "Content-Type": "application/json"
+    }
+    
+    data = {
+        "model": "google/gemini-2.5-flash",
+        "messages": messages
+    }
+    
+    async with httpx.AsyncClient(timeout=30.0) as client:
+        response = await client.post(url, headers=headers, json=data)
+        response.raise_for_status()  # Если тут будет не 200 OK, код выдаст ошибку
+        result = response.json()
+        return result['choices'][0]['message']['content']
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text("привет кожаный я умею бурмалдить 😎")
-
-async def ask_openrouter(messages: list):
-    async with httpx.AsyncClient(timeout=httpx.Timeout(60.0)) as client:
-        r = await client.post(
-            "https://openrouter.ai/api/v1/chat/completions",
-            headers={
-                "Authorization": f"Bearer {OPENROUTER_TOKEN}",
-                "Content-Type": "application/json",
-            },
-            json={
-                "model": "openrouter/free",
-                "messages": messages,
-                "max_tokens": 150,
-                "temperature": 0.8,
-            },
-        )
-        r.raise_for_status()
-        res = r.json()
-        
-        content = res["choices"][0]["message"].get("content")
-        if content is None:
-            return ""
-            
-        # Убиваем внутренние мысли нейронки (блок <think>), если они есть
-        content = re.sub(r"<think>.*?</think>", "", content, flags=re.DOTALL).strip()
-        return content
+    await update.message.reply_text("Здорово! Я твой ИИ-помощник, готов к работе. Задавай свой вопрос!")
 
 async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    user_text = update.message.text or update.message.caption or ""
-    content_list = [{"type": "text", "text": user_text}]
+    user_text = update.message.text
+    
+    # Показываем в консоли Railway, что бот взял сообщение в работу
+    logger.info(f"Получено сообщение от пользователя: {user_text}")
+    
+    # Отправляем имитацию набора текста, чтобы юзер видел, что бот думает
+    await context.bot.send_chat_action(chat_id=update.effective_chat.id, action="typing")
+    
+    # Формируем историю для OpenRouter
+    messages = [
+        {"role": "user", "content": user_text}
+    ]
     
     try:
-        await context.bot.send_chat_action(
-            chat_id=update.effective_chat.id,
-            action="typing",
-        )
-        
-        if update.message.photo:
-            photo_file = await update.message.photo[-1].get_file()
-            photo_bytes = await photo_file.download_as_bytearray()
-            base64_image = base64.b64encode(photo_bytes).decode("utf-8")
-            
-            content_list.append({
-                "type": "image_url",
-                "image_url": {
-                    "url": f"data:image/jpeg;base64,{base64_image}"
-                }
-            })
-            
-        messages = [
-            {"role": "system", "content": PERSONALITY},
-            {"role": "user", "content": content_list}
-        ]
-        
+        # Стучимся к нейросети
         answer = await ask_openrouter(messages)
-        
-        # Выводим в консоль Pydroid то, что РЕАЛЬНО ответила нейронка (для проверки)
-        logger.info(f"СЫРОЙ ОТВЕТ НЕЙРОНКИ: {answer}")
-        
-        if not answer:
-            answer = ""
-            
-        meme_match = re.search(r"\[MEME:\s*(\w+)\s*\]", answer)
-        meme_url_to_send = None
-        
-        if meme_match:
-            meme_name = meme_match.group(1).lower()
-            if meme_name in MEMES_DB:
-                meme_url_to_send = MEMES_DB[meme_name]
-            answer = re.sub(r"\[MEME:\s*\w+\s*\]", "", answer).strip()
-            
-        if not answer and not meme_url_to_send:
-            answer = "Чёт я затупил 💀"
-            
-        if answer:
-            await update.message.reply_text(answer)
-            
-        if meme_url_to_send:
-            await update.message.reply_photo(photo=meme_url_to_send)
-            
+        # Отвечаем пользователю в Телеграм
+        await update.message.reply_text(answer)
     except httpx.HTTPStatusError as e:
-        logger.exception(e)
-        await update.message.reply_text(f"Ошибка OpenRouter (код {e.response.status_code}) 💀 Что-то на сервере пошло не так.")
+        logger.error(f"Ошибка API OpenRouter: {e.response.status_code} - {e.response.text}")
+        await update.message.reply_text(f"Ошибка нейросети (Код {e.response.status_code}). Проверь токен OpenRouter в Railway!")
     except Exception as e:
-        logger.exception(e)
-        await update.message.reply_text("Сеть отвалилась 💀 (Проверь интернет на телефоне)")
+        logger.error(f"Неизвестная ошибка: {e}")
+        await update.message.reply_text("Произошла какая-то дичь, повтори запрос позже.")
 
 def main():
-    app = Application.builder().token(TELEGRAM_TOKEN).build()
+    if not TELEGRAM_TOKEN:
+        logger.error("Критическая ошибка: TELEGRAM_TOKEN не задан!")
+        return
 
-    app.add_handler(CommandHandler("start", start))
-    app.add_handler(
-        MessageHandler(filters.PHOTO | (filters.TEXT & ~filters.COMMAND), handle_message)
-    )
+    # Запуск бота
+    application = Application.builder().token(TELEGRAM_TOKEN).build()
+    
+    application.add_handler(CommandHandler("start", start))
+    application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_message))
+    
+    logger.info("Бот успешно запущен и слушает серверы Telegram...")
+    application.run_polling()
 
-    app.run_polling(
-        drop_pending_updates=True,
-        poll_interval=1,
-        timeout=30,
-        allowed_updates=Update.ALL_TYPES,
-    )
-
-if __name__ == "__main__":
+if __name__ == '__main__':
     main()
 
