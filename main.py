@@ -30,7 +30,7 @@ async def ask_openrouter(messages):
     }
     
     data = {
-        "model": "qwen/qwen-2.5-72b-instruct:free",
+        "model": "meta-llama/llama-3-8b-instruct:free",
         "messages": messages
     }
     
