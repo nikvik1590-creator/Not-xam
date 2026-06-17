@@ -32,7 +32,7 @@ async def ask_openrouter(messages):
     }
     
     data = {
-        "model": "google/gemini-2.5-flash",
+        "model": "google/gemini-2.5-flash:free",
         "messages": messages
     }
     
